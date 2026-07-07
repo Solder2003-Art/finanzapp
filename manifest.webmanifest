@@ -1,0 +1,14 @@
+{
+  "name": "Finanzapp",
+  "short_name": "Finanzapp",
+  "description": "Persönliches Haushaltsbuch: Buchungen, Fixkosten, Sparziele",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#F5F4EF",
+  "theme_color": "#1F7A5C",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

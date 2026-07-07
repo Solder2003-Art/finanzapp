@@ -1,0 +1,620 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Finanzapp</title>
+  <meta name="theme-color" content="#1F7A5C" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="icon-192.png" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="Finanzapp" />
+  <link rel="icon" href="icon-192.png" />
+  <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=Inter:wght@400;500;600&display=swap');
+    * { box-sizing: border-box; margin: 0; }
+    body { background: #F5F4EF; }
+    button { cursor: pointer; font-family: inherit; }
+    button:focus-visible, input:focus-visible, select:focus-visible {
+      outline: 2px solid #1F7A5C; outline-offset: 2px;
+    }
+    @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+  </style>
+</head>
+<body>
+<div id="root"></div>
+
+<script type="text/babel" data-presets="react">
+const { useState, useEffect, useMemo } = React;
+
+/* ------------------------------------------------------------------ */
+/* Finanzapp – PWA-Version (Sprint 3)                                  */
+/* Speicherung: localStorage mit In-Memory-Fallback                    */
+/* ------------------------------------------------------------------ */
+
+const STORAGE_KEY = "finanzapp-v1";
+const memory = {};
+const store = {
+  get(k) { try { return localStorage.getItem(k); } catch { return memory[k] ?? null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch { memory[k] = v; } },
+};
+
+const AUSGABE_KATEGORIEN = [
+  "Lebensmittel", "Wohnen", "Mobilität", "Freizeit",
+  "Versicherung", "Gesundheit", "Sonstiges",
+];
+const EINNAHME_KATEGORIEN = ["Gehalt", "Nebeneinkommen", "Erstattung", "Sonstiges"];
+const FIX_KATEGORIEN = [
+  "Miete", "Strom/Gas", "Internet/Handy", "Versicherung",
+  "Abos", "Kredit", "Sonstiges",
+];
+
+const eur = new Intl.NumberFormat("de-DE", { style: "currency", currency: "EUR" });
+const monatName = new Intl.DateTimeFormat("de-DE", { month: "long", year: "numeric" });
+
+const heuteISO = () => new Date().toISOString().slice(0, 10);
+const monatsKey = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+const uid = () =>
+  (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random());
+
+function parseBetrag(str) {
+  const n = parseFloat(String(str).replace(/\./g, "").replace(",", "."));
+  return isNaN(n) || n <= 0 ? null : Math.round(n * 100) / 100;
+}
+
+function loadData() {
+  try {
+    const raw = store.get(STORAGE_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+function Finanzapp() {
+  const initial = useMemo(loadData, []);
+  const [transactions, setTransactions] = useState(initial.transactions || []);
+  const [fixkosten, setFixkosten] = useState(initial.fixkosten || []);
+  const [sparziele, setSparziele] = useState(initial.sparziele || []);
+  const [tab, setTab] = useState("uebersicht");
+  const [form, setForm] = useState(null);
+  const [cursor, setCursor] = useState(() => new Date());
+
+  useEffect(() => {
+    store.set(STORAGE_KEY, JSON.stringify({ transactions, fixkosten, sparziele }));
+  }, [transactions, fixkosten, sparziele]);
+
+  const mKey = monatsKey(cursor);
+  const imMonat = useMemo(
+    () =>
+      transactions
+        .filter((t) => t.date.startsWith(mKey))
+        .sort((a, b) => (a.date < b.date ? 1 : -1)),
+    [transactions, mKey]
+  );
+
+  const einnahmen = imMonat.filter((t) => t.type === "ein").reduce((s, t) => s + t.amount, 0);
+  const ausgaben = imMonat.filter((t) => t.type === "aus").reduce((s, t) => s + t.amount, 0);
+  const fixSumme = fixkosten.reduce((s, f) => s + f.amount, 0);
+  const frei = einnahmen - fixSumme - ausgaben;
+
+  const nachKategorie = useMemo(() => {
+    const map = {};
+    imMonat.filter((t) => t.type === "aus").forEach((t) => {
+      map[t.category] = (map[t.category] || 0) + t.amount;
+    });
+    return Object.entries(map).sort((a, b) => b[1] - a[1]);
+  }, [imMonat]);
+  const maxKat = nachKategorie.length ? nachKategorie[0][1] : 0;
+
+  const addTransaction = (t) => {
+    setTransactions((p) => [...p, { ...t, id: uid() }]);
+    setForm(null);
+  };
+  const removeTransaction = (id) => setTransactions((p) => p.filter((t) => t.id !== id));
+
+  const addFixkosten = (f) => {
+    setFixkosten((p) => [...p, { ...f, id: uid() }]);
+    setForm(null);
+  };
+  const removeFixkosten = (id) => setFixkosten((p) => p.filter((f) => f.id !== id));
+
+  const addZiel = (z) => {
+    setSparziele((p) => [...p, { ...z, gespart: 0, id: uid() }]);
+    setForm(null);
+  };
+  const removeZiel = (id) => setSparziele((p) => p.filter((z) => z.id !== id));
+  const einzahlen = (id, betrag) =>
+    setSparziele((p) =>
+      p.map((z) =>
+        z.id === id ? { ...z, gespart: Math.round((z.gespart + betrag) * 100) / 100 } : z
+      )
+    );
+
+  const monatWechsel = (delta) =>
+    setCursor((c) => new Date(c.getFullYear(), c.getMonth() + delta, 1));
+
+  const formFuerTab = () =>
+    setForm(tab === "fix" ? "fix" : tab === "ziele" ? "ziel" : "buchung");
+
+  return (
+    <div style={S.appShell}>
+      <header style={S.header}>
+        <div style={S.monatNav}>
+          <button style={S.navBtn} onClick={() => monatWechsel(-1)} aria-label="Vormonat">‹</button>
+          <span style={S.monatTitel}>{monatName.format(cursor)}</span>
+          <button style={S.navBtn} onClick={() => monatWechsel(1)} aria-label="Folgemonat">›</button>
+        </div>
+
+        <div style={S.saldoZeile}>
+          <span style={S.saldoLabel}>Frei verfügbar</span>
+          <span style={{ ...S.saldoWert, color: frei >= 0 ? T.ein : T.aus }}>
+            {frei >= 0 ? "+" : ""}{eur.format(frei)}
+          </span>
+        </div>
+        <div style={S.einAusZeile}>
+          <span style={{ color: T.ein }}>▲ {eur.format(einnahmen)}</span>
+          <span style={{ color: T.muted }}>Fix {eur.format(fixSumme)}</span>
+          <span style={{ color: T.aus }}>▼ {eur.format(ausgaben)}</span>
+        </div>
+      </header>
+
+      <main style={S.main}>
+        {tab === "uebersicht" && (
+          <section>
+            <h2 style={S.h2}>Monatsrechnung</h2>
+            <ul style={S.rechnung}>
+              <li style={S.rechnungZeile}>
+                <span>Einnahmen</span>
+                <span style={S.tabellarisch}>{eur.format(einnahmen)}</span>
+              </li>
+              <li style={S.rechnungZeile}>
+                <span>− Fixkosten</span>
+                <span style={S.tabellarisch}>{eur.format(fixSumme)}</span>
+              </li>
+              <li style={S.rechnungZeile}>
+                <span>− Variable Ausgaben</span>
+                <span style={S.tabellarisch}>{eur.format(ausgaben)}</span>
+              </li>
+              <li style={{ ...S.rechnungZeile, ...S.rechnungSumme }}>
+                <span>Frei verfügbar</span>
+                <span style={{ ...S.tabellarisch, color: frei >= 0 ? T.ein : T.aus }}>
+                  {eur.format(frei)}
+                </span>
+              </li>
+            </ul>
+
+            <h2 style={{ ...S.h2, marginTop: 26 }}>Ausgaben nach Kategorie</h2>
+            {nachKategorie.length === 0 ? (
+              <p style={S.leer}>Noch keine Ausgaben in diesem Monat. Lege mit + los.</p>
+            ) : (
+              <ul style={S.katListe}>
+                {nachKategorie.map(([kat, betrag]) => (
+                  <li key={kat}>
+                    <div style={S.katKopf}>
+                      <span>{kat}</span>
+                      <span style={S.tabellarisch}>{eur.format(betrag)}</span>
+                    </div>
+                    <div style={S.balkenBahn}>
+                      <div style={{ ...S.balken, width: `${(betrag / maxKat) * 100}%` }} />
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        )}
+
+        {tab === "buchungen" && (
+          <section>
+            <h2 style={S.h2}>Buchungen</h2>
+            {imMonat.length === 0 ? (
+              <p style={S.leer}>Keine Buchungen in diesem Monat.</p>
+            ) : (
+              <ul style={S.liste}>
+                {imMonat.map((t) => (
+                  <li key={t.id} style={S.zeile}>
+                    <div style={S.zeileInfo}>
+                      <span style={S.zeileTitel}>{t.category}</span>
+                      <span style={S.zeileMeta}>
+                        {t.date.split("-").reverse().join(".")}
+                        {t.note ? ` · ${t.note}` : ""}
+                      </span>
+                    </div>
+                    <span style={{ ...S.zeileBetrag, color: t.type === "ein" ? T.ein : T.ink }}>
+                      {t.type === "ein" ? "+" : "−"}{eur.format(t.amount)}
+                    </span>
+                    <button style={S.delBtn} onClick={() => removeTransaction(t.id)} aria-label="Buchung löschen">×</button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        )}
+
+        {tab === "fix" && (
+          <section>
+            <div style={S.abschnittKopf}>
+              <h2 style={{ ...S.h2, marginBottom: 0 }}>Fixkosten / Monat</h2>
+              <span style={{ ...S.tabellarisch, fontSize: 15 }}>{eur.format(fixSumme)}</span>
+            </div>
+            <p style={S.hinweis}>
+              Fixkosten gelten jeden Monat automatisch. Nicht zusätzlich als Buchung erfassen.
+            </p>
+            {fixkosten.length === 0 ? (
+              <p style={S.leer}>Noch keine Fixkosten angelegt – z. B. Miete, Strom, Abos.</p>
+            ) : (
+              <ul style={S.liste}>
+                {fixkosten.map((f) => (
+                  <li key={f.id} style={S.zeile}>
+                    <div style={S.zeileInfo}>
+                      <span style={S.zeileTitel}>{f.name}</span>
+                      <span style={S.zeileMeta}>
+                        {f.category}{f.tag ? ` · fällig am ${f.tag}.` : ""}
+                      </span>
+                    </div>
+                    <span style={S.zeileBetrag}>{eur.format(f.amount)}</span>
+                    <button style={S.delBtn} onClick={() => removeFixkosten(f.id)} aria-label="Fixkosten löschen">×</button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        )}
+
+        {tab === "ziele" && (
+          <section>
+            <h2 style={S.h2}>Sparziele & Rücklagen</h2>
+            {sparziele.length === 0 ? (
+              <p style={S.leer}>Noch keine Ziele – z. B. Notgroschen, Urlaub, neues Gerät.</p>
+            ) : (
+              <ul style={{ ...S.liste, gap: 18, display: "flex", flexDirection: "column" }}>
+                {sparziele.map((z) => (
+                  <ZielKarte key={z.id} ziel={z} onEinzahlen={einzahlen} onLoeschen={removeZiel} />
+                ))}
+              </ul>
+            )}
+          </section>
+        )}
+      </main>
+
+      {form === "buchung" && <BuchungsForm onSave={addTransaction} onCancel={() => setForm(null)} />}
+      {form === "fix" && <FixForm onSave={addFixkosten} onCancel={() => setForm(null)} />}
+      {form === "ziel" && <ZielForm onSave={addZiel} onCancel={() => setForm(null)} />}
+
+      <nav style={S.tabbar}>
+        {[
+          ["uebersicht", "Übersicht"],
+          ["buchungen", "Buchungen"],
+          ["fix", "Fixkosten"],
+          ["ziele", "Ziele"],
+        ].map(([key, label]) => (
+          <button
+            key={key}
+            style={{ ...S.tabBtn, ...(tab === key ? S.tabAktiv : {}) }}
+            onClick={() => setTab(key)}
+          >
+            {label}
+          </button>
+        ))}
+        <button style={S.addBtn} onClick={formFuerTab} aria-label="Neu anlegen">+</button>
+      </nav>
+    </div>
+  );
+}
+
+function ZielKarte({ ziel, onEinzahlen, onLoeschen }) {
+  const [betrag, setBetrag] = useState("");
+  const anteil = ziel.ziel > 0 ? Math.min(ziel.gespart / ziel.ziel, 1) : 0;
+  const fertig = ziel.gespart >= ziel.ziel;
+
+  const zahlen = () => {
+    const b = parseBetrag(betrag);
+    if (!b) return;
+    onEinzahlen(ziel.id, b);
+    setBetrag("");
+  };
+
+  return (
+    <li style={S.zielKarte}>
+      <div style={S.katKopf}>
+        <span style={{ fontWeight: 600 }}>{ziel.name} {fertig ? "✓" : ""}</span>
+        <button style={S.delBtn} onClick={() => onLoeschen(ziel.id)} aria-label="Ziel löschen">×</button>
+      </div>
+      <div style={{ ...S.zeileMeta, marginBottom: 6 }}>
+        <span style={S.tabellarisch}>
+          {eur.format(ziel.gespart)} von {eur.format(ziel.ziel)}
+        </span>
+        {" · "}{Math.round(anteil * 100)} %
+      </div>
+      <div style={S.balkenBahn}>
+        <div style={{ ...S.balken, width: `${anteil * 100}%`, background: fertig ? T.ein : T.balken }} />
+      </div>
+      {!fertig && (
+        <div style={S.einzahlZeile}>
+          <input
+            style={{ ...S.input, marginTop: 0, flex: 1 }}
+            inputMode="decimal"
+            placeholder="Betrag, z. B. 50"
+            value={betrag}
+            onChange={(e) => setBetrag(e.target.value)}
+          />
+          <button style={S.btnKlein} onClick={zahlen}>Einzahlen</button>
+        </div>
+      )}
+    </li>
+  );
+}
+
+function Sheet({ titel, children, onCancel }) {
+  return (
+    <div style={S.overlay} onClick={onCancel}>
+      <div style={S.sheet} onClick={(e) => e.stopPropagation()}>
+        <h2 style={{ ...S.h2, marginTop: 0 }}>{titel}</h2>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function BuchungsForm({ onSave, onCancel }) {
+  const [type, setType] = useState("aus");
+  const [amount, setAmount] = useState("");
+  const [category, setCategory] = useState(AUSGABE_KATEGORIEN[0]);
+  const [date, setDate] = useState(heuteISO());
+  const [note, setNote] = useState("");
+  const [fehler, setFehler] = useState("");
+
+  const kategorien = type === "aus" ? AUSGABE_KATEGORIEN : EINNAHME_KATEGORIEN;
+  const wechselTyp = (neu) => {
+    setType(neu);
+    setCategory(neu === "aus" ? AUSGABE_KATEGORIEN[0] : EINNAHME_KATEGORIEN[0]);
+  };
+  const speichern = () => {
+    const betrag = parseBetrag(amount);
+    if (!betrag) { setFehler("Betrag prüfen – z. B. 12,50 eingeben."); return; }
+    onSave({ type, amount: betrag, category, date, note: note.trim() });
+  };
+
+  return (
+    <Sheet titel="Neue Buchung" onCancel={onCancel}>
+      <div style={S.typWahl}>
+        <button style={{ ...S.typBtn, ...(type === "aus" ? S.typAktivAus : {}) }} onClick={() => wechselTyp("aus")}>Ausgabe</button>
+        <button style={{ ...S.typBtn, ...(type === "ein" ? S.typAktivEin : {}) }} onClick={() => wechselTyp("ein")}>Einnahme</button>
+      </div>
+      <label style={S.label}>Betrag (€)
+        <input style={S.input} inputMode="decimal" placeholder="0,00" value={amount}
+          onChange={(e) => { setAmount(e.target.value); setFehler(""); }} autoFocus />
+      </label>
+      <label style={S.label}>Kategorie
+        <select style={S.input} value={category} onChange={(e) => setCategory(e.target.value)}>
+          {kategorien.map((k) => <option key={k} value={k}>{k}</option>)}
+        </select>
+      </label>
+      <label style={S.label}>Datum
+        <input style={S.input} type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+      </label>
+      <label style={S.label}>Notiz (optional)
+        <input style={S.input} placeholder="z. B. Wocheneinkauf" value={note} onChange={(e) => setNote(e.target.value)} />
+      </label>
+      {fehler && <p style={S.fehler}>{fehler}</p>}
+      <div style={S.formAktionen}>
+        <button style={S.btnSekundaer} onClick={onCancel}>Abbrechen</button>
+        <button style={S.btnPrimaer} onClick={speichern}>Buchung speichern</button>
+      </div>
+    </Sheet>
+  );
+}
+
+function FixForm({ onSave, onCancel }) {
+  const [name, setName] = useState("");
+  const [amount, setAmount] = useState("");
+  const [category, setCategory] = useState(FIX_KATEGORIEN[0]);
+  const [tag, setTag] = useState("");
+  const [fehler, setFehler] = useState("");
+
+  const speichern = () => {
+    const betrag = parseBetrag(amount);
+    if (!name.trim()) { setFehler("Name fehlt – z. B. Miete."); return; }
+    if (!betrag) { setFehler("Betrag prüfen – z. B. 850 eingeben."); return; }
+    const t = parseInt(tag, 10);
+    onSave({ name: name.trim(), amount: betrag, category, tag: t >= 1 && t <= 31 ? t : null });
+  };
+
+  return (
+    <Sheet titel="Neue Fixkosten" onCancel={onCancel}>
+      <label style={S.label}>Name
+        <input style={S.input} placeholder="z. B. Miete" value={name}
+          onChange={(e) => { setName(e.target.value); setFehler(""); }} autoFocus />
+      </label>
+      <label style={S.label}>Betrag pro Monat (€)
+        <input style={S.input} inputMode="decimal" placeholder="0,00" value={amount}
+          onChange={(e) => { setAmount(e.target.value); setFehler(""); }} />
+      </label>
+      <label style={S.label}>Kategorie
+        <select style={S.input} value={category} onChange={(e) => setCategory(e.target.value)}>
+          {FIX_KATEGORIEN.map((k) => <option key={k} value={k}>{k}</option>)}
+        </select>
+      </label>
+      <label style={S.label}>Fällig am Tag (optional, 1–31)
+        <input style={S.input} inputMode="numeric" placeholder="z. B. 1" value={tag}
+          onChange={(e) => setTag(e.target.value)} />
+      </label>
+      {fehler && <p style={S.fehler}>{fehler}</p>}
+      <div style={S.formAktionen}>
+        <button style={S.btnSekundaer} onClick={onCancel}>Abbrechen</button>
+        <button style={S.btnPrimaer} onClick={speichern}>Fixkosten speichern</button>
+      </div>
+    </Sheet>
+  );
+}
+
+function ZielForm({ onSave, onCancel }) {
+  const [name, setName] = useState("");
+  const [ziel, setZiel] = useState("");
+  const [fehler, setFehler] = useState("");
+
+  const speichern = () => {
+    const betrag = parseBetrag(ziel);
+    if (!name.trim()) { setFehler("Name fehlt – z. B. Notgroschen."); return; }
+    if (!betrag) { setFehler("Zielbetrag prüfen – z. B. 3000 eingeben."); return; }
+    onSave({ name: name.trim(), ziel: betrag });
+  };
+
+  return (
+    <Sheet titel="Neues Sparziel" onCancel={onCancel}>
+      <label style={S.label}>Name
+        <input style={S.input} placeholder="z. B. Notgroschen" value={name}
+          onChange={(e) => { setName(e.target.value); setFehler(""); }} autoFocus />
+      </label>
+      <label style={S.label}>Zielbetrag (€)
+        <input style={S.input} inputMode="decimal" placeholder="0,00" value={ziel}
+          onChange={(e) => { setZiel(e.target.value); setFehler(""); }} />
+      </label>
+      {fehler && <p style={S.fehler}>{fehler}</p>}
+      <div style={S.formAktionen}>
+        <button style={S.btnSekundaer} onClick={onCancel}>Abbrechen</button>
+        <button style={S.btnPrimaer} onClick={speichern}>Ziel anlegen</button>
+      </div>
+    </Sheet>
+  );
+}
+
+/* Design-Token & Stile */
+const T = {
+  papier: "#F5F4EF", flaeche: "#FFFFFF", ink: "#22302B", muted: "#7C877F",
+  linie: "#E3E1D8", ein: "#1F7A5C", aus: "#A8433A", balken: "#2E4B41",
+};
+
+const S = {
+  appShell: {
+    minHeight: "100vh", maxWidth: 560, margin: "0 auto", background: T.papier,
+    color: T.ink, fontFamily: "'Inter', system-ui, sans-serif",
+    display: "flex", flexDirection: "column", paddingBottom: 76,
+  },
+  header: { padding: "20px 20px 16px", borderBottom: `1px solid ${T.linie}` },
+  monatNav: { display: "flex", alignItems: "center", justifyContent: "space-between" },
+  monatTitel: { fontFamily: "'Fraunces', serif", fontSize: 22, fontWeight: 700 },
+  navBtn: {
+    border: `1px solid ${T.linie}`, background: T.flaeche, borderRadius: 8,
+    width: 36, height: 36, fontSize: 18, color: T.ink,
+  },
+  saldoZeile: {
+    marginTop: 18, display: "flex", alignItems: "baseline",
+    justifyContent: "space-between", borderBottom: `2px solid ${T.ink}`, paddingBottom: 6,
+  },
+  saldoLabel: {
+    textTransform: "uppercase", letterSpacing: "0.12em",
+    fontSize: 12, color: T.muted, fontWeight: 600,
+  },
+  saldoWert: {
+    fontFamily: "'Fraunces', serif", fontSize: 32, fontWeight: 700,
+    fontVariantNumeric: "tabular-nums",
+  },
+  einAusZeile: {
+    display: "flex", justifyContent: "space-between", marginTop: 8,
+    fontSize: 13.5, fontWeight: 500, fontVariantNumeric: "tabular-nums",
+  },
+  main: { flex: 1, padding: "20px" },
+  h2: { fontFamily: "'Fraunces', serif", fontSize: 18, fontWeight: 600, marginBottom: 14 },
+  leer: { color: T.muted, fontSize: 14, lineHeight: 1.5 },
+  hinweis: { color: T.muted, fontSize: 12.5, lineHeight: 1.5, marginBottom: 14 },
+  tabellarisch: { fontVariantNumeric: "tabular-nums", fontWeight: 600 },
+  abschnittKopf: {
+    display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 6,
+  },
+  rechnung: {
+    listStyle: "none", padding: "4px 0 0", display: "flex",
+    flexDirection: "column", gap: 8, fontSize: 14.5,
+  },
+  rechnungZeile: { display: "flex", justifyContent: "space-between" },
+  rechnungSumme: { borderTop: `1px solid ${T.ink}`, paddingTop: 8, fontWeight: 600 },
+  katListe: { listStyle: "none", padding: 0, display: "flex", flexDirection: "column", gap: 14 },
+  katKopf: { display: "flex", justifyContent: "space-between", fontSize: 14, marginBottom: 5 },
+  balkenBahn: { height: 8, background: T.linie, borderRadius: 4, overflow: "hidden" },
+  balken: { height: "100%", background: T.balken, borderRadius: 4, transition: "width .3s ease" },
+  liste: { listStyle: "none", padding: 0 },
+  zeile: {
+    display: "flex", alignItems: "center", gap: 10,
+    padding: "12px 0", borderBottom: `1px solid ${T.linie}`,
+  },
+  zeileInfo: { flex: 1, minWidth: 0 },
+  zeileTitel: { display: "block", fontWeight: 500, fontSize: 15 },
+  zeileMeta: { display: "block", fontSize: 12.5, color: T.muted, marginTop: 2 },
+  zeileBetrag: { fontVariantNumeric: "tabular-nums", fontWeight: 600, fontSize: 15 },
+  delBtn: {
+    border: "none", background: "transparent", color: T.muted,
+    fontSize: 20, lineHeight: 1, padding: "4px 6px",
+  },
+  zielKarte: {
+    background: T.flaeche, border: `1px solid ${T.linie}`, borderRadius: 12, padding: 14,
+  },
+  einzahlZeile: { display: "flex", gap: 8, marginTop: 12 },
+  btnKlein: {
+    padding: "0 14px", border: "none", borderRadius: 8,
+    background: T.ein, color: "#fff", fontWeight: 600, fontSize: 13.5,
+  },
+  tabbar: {
+    position: "fixed", bottom: 0, left: "50%", transform: "translateX(-50%)",
+    width: "100%", maxWidth: 560, display: "flex", alignItems: "center", gap: 4,
+    padding: "10px 12px calc(10px + env(safe-area-inset-bottom))",
+    background: T.flaeche, borderTop: `1px solid ${T.linie}`,
+  },
+  tabBtn: {
+    flex: 1, padding: "10px 2px", border: "none", background: "transparent",
+    color: T.muted, fontSize: 12.5, fontWeight: 600, borderRadius: 8,
+  },
+  tabAktiv: { color: T.ink, background: T.papier },
+  addBtn: {
+    width: 44, height: 44, border: "none", borderRadius: 12,
+    background: T.ein, color: "#fff", fontWeight: 600, fontSize: 22, flexShrink: 0,
+  },
+  overlay: {
+    position: "fixed", inset: 0, background: "rgba(34,48,43,.45)",
+    display: "flex", alignItems: "flex-end", justifyContent: "center", zIndex: 20,
+  },
+  sheet: {
+    width: "100%", maxWidth: 560, background: T.flaeche,
+    borderRadius: "16px 16px 0 0",
+    padding: "22px 20px calc(22px + env(safe-area-inset-bottom))",
+    maxHeight: "90vh", overflowY: "auto",
+  },
+  typWahl: { display: "flex", gap: 8, marginBottom: 16 },
+  typBtn: {
+    flex: 1, padding: "10px 0", borderRadius: 8, border: `1px solid ${T.linie}`,
+    background: T.flaeche, color: T.muted, fontWeight: 600, fontSize: 14,
+  },
+  typAktivAus: { background: T.aus, borderColor: T.aus, color: "#fff" },
+  typAktivEin: { background: T.ein, borderColor: T.ein, color: "#fff" },
+  label: { display: "block", fontSize: 13, fontWeight: 600, color: T.muted, marginBottom: 12 },
+  input: {
+    display: "block", width: "100%", marginTop: 5, padding: "11px 12px",
+    fontSize: 16, color: T.ink, border: `1px solid ${T.linie}`,
+    borderRadius: 8, background: T.papier, fontFamily: "inherit",
+  },
+  fehler: { color: T.aus, fontSize: 13, marginBottom: 10 },
+  formAktionen: { display: "flex", gap: 10, marginTop: 6 },
+  btnSekundaer: {
+    flex: 1, padding: "12px 0", borderRadius: 10,
+    border: `1px solid ${T.linie}`, background: T.flaeche, color: T.ink, fontWeight: 600,
+  },
+  btnPrimaer: {
+    flex: 2, padding: "12px 0", borderRadius: 10,
+    border: "none", background: T.ein, color: "#fff", fontWeight: 600,
+  },
+};
+
+ReactDOM.createRoot(document.getElementById("root")).render(<Finanzapp />);
+
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("sw.js").catch(() => {});
+  });
+}
+</script>
+</body>
+</html>
