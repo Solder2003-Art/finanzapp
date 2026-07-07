@@ -13,7 +13,7 @@
   <link rel="icon" href="icon-192.png" />
   <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
   <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
-  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone@7/babel.min.js"></script>
   <style>
     @import url('https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=Inter:wght@400;500;600&display=swap');
     * { box-sizing: border-box; margin: 0; }
@@ -62,7 +62,13 @@ const uid = () =>
   (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random());
 
 function parseBetrag(str) {
-  const n = parseFloat(String(str).replace(/\./g, "").replace(",", "."));
+  let s = String(str).trim().replace(/[^\d.,-]/g, "");
+  if (!s) return null;
+  const lastSep = Math.max(s.lastIndexOf(","), s.lastIndexOf("."));
+  s = lastSep !== -1 && s.length - lastSep - 1 === 2
+    ? s.slice(0, lastSep).replace(/[.,]/g, "") + "." + s.slice(lastSep + 1)
+    : s.replace(/[.,]/g, "");
+  const n = parseFloat(s);
   return isNaN(n) || n <= 0 ? null : Math.round(n * 100) / 100;
 }
 
@@ -93,7 +99,7 @@ function Finanzapp() {
     () =>
       transactions
         .filter((t) => t.date.startsWith(mKey))
-        .sort((a, b) => (a.date < b.date ? 1 : -1)),
+        .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0)),
     [transactions, mKey]
   );
 

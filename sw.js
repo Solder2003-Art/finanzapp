@@ -11,7 +11,11 @@ const ASSETS = [
 ];
 
 self.addEventListener("install", (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)));
+  e.waitUntil(
+    caches.open(CACHE).then((c) =>
+      Promise.all(ASSETS.map((a) => c.add(a).catch(() => {})))
+    )
+  );
   self.skipWaiting();
 });
 
@@ -34,7 +38,9 @@ self.addEventListener("fetch", (e) => {
           caches.open(CACHE).then((c) => c.put(e.request, copy)).catch(() => {});
           return res;
         })
-        .catch(() => caches.match("./index.html"));
+        .catch(() =>
+          e.request.mode === "navigate" ? caches.match("./index.html") : undefined
+        );
     })
   );
 });
