@@ -28,7 +28,7 @@
 <body>
 <div id="root"></div>
 
-<script type="text/babel" data-presets="react">
+<script type="text/plain" id="app-source">
 const { useState, useEffect, useMemo } = React;
 
 /* ------------------------------------------------------------------ */
@@ -615,6 +615,15 @@ if ("serviceWorker" in navigator) {
     navigator.serviceWorker.register("sw.js").catch(() => {});
   });
 }
+</script>
+<script>
+  (function () {
+    var code = document.getElementById("app-source").textContent;
+    var out = Babel.transform(code, { presets: [["react", { runtime: "classic" }]] }).code;
+    var s = document.createElement("script");
+    s.textContent = out;
+    document.body.appendChild(s);
+  })();
 </script>
 </body>
 </html>
